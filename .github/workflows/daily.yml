@@ -46,11 +46,24 @@ jobs:
           done
           find sources -type f | sed 's/^/  /' | tee logs/sources.txt | tail -60
 
+      - name: Restore music cache
+        uses: actions/cache@v4
+        with:
+          path: music
+          key: music-${{ hashFiles('music_urls.txt') }}
+
+      - name: Download music
+        run: |
+          mkdir -p music; i=0
+          while read -r u; do [ -z "$u" ] && continue; i=$((i+1)); f="music/track$i.mp3"
+            [ -s "$f" ] || curl -sfL --retry 3 -o "$f" "$u" || echo "music FAILED $u"; done < music_urls.txt
+          ls -la music
+
       - name: Build reels
         run: |
           D=$(TZ=Europe/Kyiv date +%F)
           python3 gen/make_reels.py --src sources --out out --n "$N_REELS" --date "$D" \
-            --base-url "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/media" 2>&1 | tee logs/build.log
+            --base-url "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/media" --music music 2>&1 | tee logs/build.log
 
       - name: Publish to media branch
         if: always()

@@ -8,10 +8,11 @@
   python3 gen/make_reels.py --src sources --out out --n 10 --date 2026-12-14 \
       --base-url https://raw.githubusercontent.com/OWNER/REPO/media
 """
-import argparse, json, os, random, subprocess, tempfile
+import argparse, colorsys, json, math, os, random, subprocess, tempfile
 from pathlib import Path
 
 import cv2
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1920, 30
@@ -50,7 +51,49 @@ def wrap(d, text, f, max_w):
     return out
 
 
-def make_overlay(c, hook, path):
+def hsv(h, s, v):
+    r, g, b = colorsys.hsv_to_rgb((h % 360) / 360, s, v)
+    return (int(r * 255), int(g * 255), int(b * 255))
+
+
+# Запасні відтінки, коли кадр майже без кольору (біло-чорний намет)
+FALLBACK_HUES = [210, 175, 22, 265, 145, 340, 195, 35]
+
+
+def palette_for(img_path, rng):
+    """Палітра під конкретне відео: тон беремо з кольорових пікселів кадру."""
+    hue = None
+    img = cv2.imread(str(img_path)) if img_path else None
+    if img is not None:
+        small = cv2.resize(img, (72, 128), interpolation=cv2.INTER_AREA)
+        hsvimg = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+        mask = (hsvimg[:, 1] > 55) & (hsvimg[:, 2] > 50)
+        if mask.mean() > 0.06:
+            ang = hsvimg[mask, 0].astype("float32") * 2 * math.pi / 180
+            w = hsvimg[mask, 1].astype("float32")
+            hue = math.degrees(math.atan2((np.sin(ang) * w).sum(), (np.cos(ang) * w).sum())) % 360
+    if hue is None:
+        hue = rng.choice(FALLBACK_HUES)
+    return {
+        "hook_bg": hsv(hue, 0.28, 0.96),      # спокійна пастель замість яскраво-жовтого
+        "hook_fg": hsv(hue, 0.55, 0.18),
+        "ribbon_bg": hsv(hue, 0.85, 0.62),    # насичена смуга «Безкоштовна доставка»
+        "ribbon_fg": (255, 255, 255),
+        "card_bg": hsv(hue, 0.40, 0.13) + (215,),
+        "accent": hsv(hue, 0.30, 1.0),
+    }
+
+
+def draw_truck(d, x, y, col, k=1.0):
+    """Проста іконка вантажівки (x, y — лівий верхній кут, висота ~44*k)."""
+    d.rounded_rectangle((x, y, x + 44 * k, y + 30 * k), 4 * k, fill=col)
+    d.polygon([(x + 46 * k, y + 8 * k), (x + 62 * k, y + 8 * k), (x + 70 * k, y + 18 * k),
+               (x + 70 * k, y + 30 * k), (x + 46 * k, y + 30 * k)], fill=col)
+    for cx in (x + 14 * k, x + 56 * k):
+        d.ellipse((cx - 8 * k, y + 28 * k, cx + 8 * k, y + 44 * k), fill=col)
+
+
+def make_overlay(c, hook, path, pal):
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     # хук зверху
@@ -58,29 +101,39 @@ def make_overlay(c, hook, path):
     lines = wrap(d, hook.upper(), f, W - 150)[:3]
     lh = 66
     box_h = 60 + lh * len(lines)
-    d.rounded_rectangle((40, 110, W - 40, 110 + box_h), 36, fill=ACCENT + (255,))
+    d.rounded_rectangle((40, 110, W - 40, 110 + box_h), 36, fill=pal["hook_bg"] + (255,))
     y = 110 + 30
     for ln in lines:
-        d.text((W / 2, y + lh / 2), ln, font=f, fill=DARK, anchor="mm"); y += lh
+        d.text((W / 2, y + lh / 2), ln, font=f, fill=pal["hook_fg"], anchor="mm"); y += lh
+    # велика смуга «БЕЗКОШТОВНА ДОСТАВКА»
+    ry = 110 + box_h + 24
+    d.rounded_rectangle((40, ry, W - 40, ry + 110), 30, fill=pal["ribbon_bg"] + (255,),
+                        outline=(255, 255, 255, 255), width=5)
+    fr = font(52, "ExtraBold")
+    txt = c["delivery"].upper()
+    tw = d.textlength(txt, font=fr)
+    x0 = (W - (tw + 100)) / 2
+    draw_truck(d, x0, ry + 32, pal["ribbon_fg"])
+    d.text((x0 + 100, ry + 55), txt, font=fr, fill=pal["ribbon_fg"], anchor="lm")
     # бейджі
     fb = font(34, "SemiBold")
-    x, y = 40, 110 + box_h + 22
+    x, y = 40, ry + 130
     for b in c["badges"][:2]:
         tw = d.textlength(b, font=fb) + 44
         if x + tw + 40 > W - 40:
             x, y = 40, y + 72
         d.rounded_rectangle((x, y, x + tw + 40, y + 60), 30, fill=(0, 0, 0, 170))
         cx, cy = x + 34, y + 30
-        d.line([(cx - 11, cy), (cx - 3, cy + 9), (cx + 12, cy - 9)], fill=ACCENT, width=6, joint="curve")
+        d.line([(cx - 11, cy), (cx - 3, cy + 9), (cx + 12, cy - 9)], fill=pal["accent"], width=6, joint="curve")
         d.text((x + 60, y + 30), b, font=fb, fill=WHITE, anchor="lm")
         x += tw + 56
     # картка знизу
-    d.rounded_rectangle((40, 1500, W - 40, 1830), 40, fill=(0, 0, 0, 200))
+    d.rounded_rectangle((40, 1500, W - 40, 1830), 40, fill=pal["card_bg"])
     ft = font(48, "Bold")
     y = 1540
     for ln in wrap(d, c["product"], ft, W - 160)[:2]:
         d.text((80, y), ln, font=ft, fill=WHITE); y += 60
-    d.text((80, y + 14), c["cta_video"], font=font(54, "ExtraBold"), fill=ACCENT)
+    d.text((80, y + 14), c["cta_video"], font=font(54, "ExtraBold"), fill=pal["accent"])
     d.text((80, y + 86), c["cta_video_sub"], font=font(36, "SemiBold"), fill=WHITE)
     ov.save(path)
 
@@ -117,16 +170,27 @@ ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "4500
        "-bufsize", "9000k", "-pix_fmt", "yuv420p", "-r", str(FPS)]
 
 
-def finish(video_in, overlay, out, dur):
-    """Накладає шаблон, додає тиху AAC-доріжку (вимога Instagram), faststart."""
-    run(["ffmpeg", "-y", "-i", str(video_in), "-loop", "1", "-i", str(overlay),
-         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-         "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
-         "-map", "[v]", "-map", "2:a", "-t", f"{dur:.2f}", *ENC,
+MUSIC = []
+
+
+def finish(video_in, overlay, out, dur, rng=None):
+    """Накладає шаблон, додає фонову музику (або тишу), AAC 48 кГц, faststart."""
+    if MUSIC and rng is not None:
+        track = rng.choice(MUSIC)
+        tlen = probe_duration(track)
+        off = rng.uniform(0, max(0.0, tlen - dur - 1)) if tlen > dur + 2 else 0
+        audio_in = ["-ss", f"{off:.2f}", "-i", str(track)]
+        af = f"[2:a]volume=0.8,afade=t=in:d=0.5,afade=t=out:st={max(0, dur - 1.2):.2f}:d=1.2[a]"
+    else:
+        audio_in = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+        af = "[2:a]anull[a]"
+    run(["ffmpeg", "-y", "-i", str(video_in), "-loop", "1", "-i", str(overlay), *audio_in,
+         "-filter_complex", f"[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v];{af}",
+         "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}", *ENC,
          "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", str(out)])
 
 
-def reel_from_videos(rng, videos, tmp, overlay, out, segs=4, seg_len=2.6):
+def reel_from_videos(rng, videos, tmp, make_ovl, out, segs=4, seg_len=2.6):
     parts = []
     pool = videos[:]
     rng.shuffle(pool)
@@ -142,10 +206,12 @@ def reel_from_videos(rng, videos, tmp, overlay, out, segs=4, seg_len=2.6):
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
     joined = tmp / "joined.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(joined)])
-    finish(joined, overlay, out, segs * seg_len)
+    frame = tmp / "frame.jpg"
+    run(["ffmpeg", "-y", "-ss", f"{segs * seg_len / 2:.2f}", "-i", str(joined), "-frames:v", "1", str(frame)])
+    finish(joined, make_ovl(frame), out, segs * seg_len, rng)
 
 
-def reel_from_photos(rng, photos, tmp, overlay, out, n=4, slide=3.0, fade=0.5):
+def reel_from_photos(rng, photos, tmp, make_ovl, out, n=4, slide=3.0, fade=0.5):
     stills = []
     for i, p in enumerate(rng.sample(photos, min(n, len(photos)))):
         s = tmp / f"s{i}.jpg"
@@ -167,7 +233,7 @@ def reel_from_photos(rng, photos, tmp, overlay, out, n=4, slide=3.0, fade=0.5):
     total = slide * len(stills) - fade * (len(stills) - 1)
     raw = tmp / "slides.mp4"
     run(cmd + ["-filter_complex", ";".join(fl), "-map", f"[{last}]", "-t", f"{total:.2f}", *ENC, str(raw)])
-    finish(raw, overlay, out, total)
+    finish(raw, make_ovl(stills[0]), out, total, rng)
 
 
 def main():
@@ -178,6 +244,7 @@ def main():
     ap.add_argument("--date", required=True)
     ap.add_argument("--base-url", default="")
     ap.add_argument("--photo-share", type=float, default=0.3)
+    ap.add_argument("--music", default="")
     a = ap.parse_args()
 
     c = json.loads((ROOT / "content.json").read_text(encoding="utf-8"))
@@ -186,6 +253,9 @@ def main():
     files = [p for p in src.rglob("*") if p.is_file()]
     photos = sorted(p for p in files if p.suffix.lower() in PHOTO_EXT)
     videos = sorted(p for p in files if p.suffix.lower() in VIDEO_EXT)
+    if a.music and Path(a.music).is_dir():
+        MUSIC.extend(sorted(p for p in Path(a.music).iterdir() if p.suffix.lower() in {".mp3", ".wav", ".m4a"}))
+    print("music tracks:", len(MUSIC), flush=True)
     if not photos and not videos:
         raise SystemExit("Немає фото/відео в --src: перевір доступ до папок Google Диска")
     rng = random.Random(a.date)
@@ -204,12 +274,14 @@ def main():
         name = f"{rid}.mp4"
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            ovl = tmp / "ovl.png"
-            make_overlay(c, hook, ovl)
+            def make_ovl(frame, hook=hook, tmp=tmp):
+                ovl = tmp / "ovl.png"
+                make_overlay(c, hook, ovl, palette_for(frame, rng))
+                return ovl
             if kind == "photo":
-                reel_from_photos(rng, photos, tmp, ovl, out / name)
+                reel_from_photos(rng, photos, tmp, make_ovl, out / name)
             else:
-                reel_from_videos(rng, videos, tmp, ovl, out / name)
+                reel_from_videos(rng, videos, tmp, make_ovl, out / name)
         body = rng.choice(c["bodies"])
         caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}\n\n{c['hashtags']}"
         title = f"{hook} | Зимовий намет на ліжко".replace("<", "").replace(">", "")[:100]
