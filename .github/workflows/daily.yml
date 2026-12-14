@@ -42,7 +42,7 @@ jobs:
           mkdir -p sources logs
           for f in $DRIVE_FOLDERS; do
             if [ -d "sources/$f" ] && [ -n "$(ls -A sources/$f 2>/dev/null)" ]; then echo "cached $f"; continue; fi
-            gdown --folder "https://drive.google.com/drive/folders/$f" -O "sources/$f" --remaining-ok 2>&1 | tail -20 | tee -a logs/download.log || echo "FAILED $f" | tee -a logs/download.log
+            gdown --folder "https://drive.google.com/drive/folders/$f" -O "sources/$f" 2>&1 | tail -20 | tee -a logs/download.log || echo "FAILED $f" | tee -a logs/download.log
           done
           find sources -type f | sed 's/^/  /' | tee logs/sources.txt | tail -60
 

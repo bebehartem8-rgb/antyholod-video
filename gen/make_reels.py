@@ -186,6 +186,8 @@ def main():
     files = [p for p in src.rglob("*") if p.is_file()]
     photos = sorted(p for p in files if p.suffix.lower() in PHOTO_EXT)
     videos = sorted(p for p in files if p.suffix.lower() in VIDEO_EXT)
+    if not photos and not videos:
+        raise SystemExit("Немає фото/відео в --src: перевір доступ до папок Google Диска")
     rng = random.Random(a.date)
     hooks = c["hooks"][:]
     rng.shuffle(hooks)
