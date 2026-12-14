@@ -147,6 +147,38 @@ def probe_duration(p):
         return 0.0
 
 
+LABELS = {
+    "H": ("ЛІКАРНЯ", "HOSPITAL", (0, 86, 160), "cross"),
+    "S": ("УКРИТТЯ", "SHELTER", (0, 122, 61), "arrow"),
+    "P": ("ПРИХИСТОК", "SHELTER FOR DISPLACED", (0, 110, 130), "arrow"),
+}
+
+
+def draw_label(path, code):
+    """Табличка-пам'ятка українською та англійською на фото (лікарня / укриття)."""
+    if code not in LABELS:
+        return
+    ua, en, col, icon = LABELS[code]
+    im = Image.open(path).convert("RGB")
+    d = ImageDraw.Draw(im)
+    f1, f2 = font(50, "ExtraBold"), font(34, "SemiBold")
+    tw = max(d.textlength(ua, font=f1), d.textlength(en, font=f2))
+    bw, bh = int(tw + 170), 140
+    x0, y0 = (W - bw) // 2, 1335
+    d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), 18, fill=col, outline=(255, 255, 255), width=5)
+    ix, iy = x0 + 28, y0 + 28
+    d.rounded_rectangle((ix, iy, ix + 84, iy + 84), 10, fill=(255, 255, 255))
+    if icon == "cross":
+        d.rectangle((ix + 32, iy + 12, ix + 52, iy + 72), fill=(214, 30, 40))
+        d.rectangle((ix + 12, iy + 32, ix + 72, iy + 52), fill=(214, 30, 40))
+    else:
+        d.polygon([(ix + 14, iy + 34), (ix + 48, iy + 34), (ix + 48, iy + 18), (ix + 74, iy + 42),
+                   (ix + 48, iy + 66), (ix + 48, iy + 50), (ix + 14, iy + 50)], fill=col)
+    d.text((ix + 112, y0 + 22), ua, font=f1, fill=(255, 255, 255))
+    d.text((ix + 112, y0 + 82), en, font=f2, fill=(255, 255, 255))
+    im.save(path, quality=92)
+
+
 def still_from_photo(src, out):
     img = cv2.imread(str(src))
     if img is None:
@@ -163,6 +195,9 @@ def still_from_photo(src, out):
     fy, fx = 390 + (1100 - fg.shape[0]) // 2, (W - fg.shape[1]) // 2
     bg[fy:fy + fg.shape[0], fx:fx + fg.shape[1]] = fg
     cv2.imwrite(str(out), bg, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    stem = Path(src).stem
+    if "__" in stem:
+        draw_label(out, stem.split("__")[-1])
     return True
 
 
