@@ -312,6 +312,19 @@ def main():
     for i, kind in enumerate(kinds):
         b2b = kind == "gen"
         hook = hooks_b2b[i % len(hooks_b2b)] if b2b else hooks[i % len(hooks)]
+        group = gen_photos
+        if b2b:
+            by = {}
+            for gp in gen_photos:
+                lab = gp.stem.split("__")[-1] if "__" in gp.stem else "N"
+                by.setdefault(lab, []).append(gp)
+            labs = [l for l in ("H", "S", "P") if len(by.get(l, [])) >= 3]
+            if labs:
+                lab = labs[i % len(labs)]
+                group = by[lab] + [g for g in by.get("N", []) if lab in ("H", "S")][:0]
+                hb = c.get("hooks_by_label", {}).get(lab)
+                if hb:
+                    hook = hb[(i + rng.randrange(len(hb))) % len(hb)]
         rid = f"{a.date}-{i+1:02d}"
         name = f"{rid}.mp4"
         with tempfile.TemporaryDirectory() as td:
@@ -326,7 +339,7 @@ def main():
                 make_overlay(cc, hook, ovl, palette_for(frame, rng))
                 return ovl
             if kind == "gen":
-                reel_from_photos(rng, gen_photos, tmp, make_ovl, out / name)
+                reel_from_photos(rng, group, tmp, make_ovl, out / name)
             elif kind == "photo":
                 reel_from_photos(rng, photos, tmp, make_ovl, out / name)
             else:
