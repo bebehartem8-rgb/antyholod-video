@@ -251,41 +251,56 @@ def main():
     src, out = Path(a.src), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     files = [p for p in src.rglob("*") if p.is_file()]
-    photos = sorted(p for p in files if p.suffix.lower() in PHOTO_EXT)
+    allphotos = sorted(p for p in files if p.suffix.lower() in PHOTO_EXT)
+    gen_photos = [p for p in allphotos if "generated" in p.parts]
+    photos = [p for p in allphotos if "generated" not in p.parts]
     videos = sorted(p for p in files if p.suffix.lower() in VIDEO_EXT)
     if a.music and Path(a.music).is_dir():
         MUSIC.extend(sorted(p for p in Path(a.music).iterdir() if p.suffix.lower() in {".mp3", ".wav", ".m4a"}))
     print("music tracks:", len(MUSIC), flush=True)
-    if not photos and not videos:
+    if not allphotos and not videos:
         raise SystemExit("Немає фото/відео в --src: перевір доступ до папок Google Диска")
     rng = random.Random(a.date)
     hooks = c["hooks"][:]
     rng.shuffle(hooks)
 
     items = []
-    n_photo = round(a.n * a.photo_share) if photos else 0
+    n_gen = round(a.n * 0.3) if len(gen_photos) >= 3 else 0
+    n_photo = round(a.n * 0.2) if photos else 0
+    n_video = a.n - n_gen - n_photo if videos else 0
     if not videos:
-        n_photo = a.n
-    kinds = ["photo"] * n_photo + ["video"] * (a.n - n_photo)
+        n_photo = a.n - n_gen
+    kinds = ["gen"] * n_gen + ["photo"] * n_photo + ["video"] * n_video
     rng.shuffle(kinds)
+    hooks_b2b = c.get("hooks_b2b", [])[:]
+    rng.shuffle(hooks_b2b)
     for i, kind in enumerate(kinds):
-        hook = hooks[i % len(hooks)]
+        b2b = kind == "gen"
+        hook = hooks_b2b[i % len(hooks_b2b)] if b2b else hooks[i % len(hooks)]
         rid = f"{a.date}-{i+1:02d}"
         name = f"{rid}.mp4"
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            def make_ovl(frame, hook=hook, tmp=tmp):
+            cc = dict(c)
+            if b2b:
+                cc["product"] = c.get("product_b2b", c["product"])
+                cc["cta_video"] = c.get("cta_video_b2b", c["cta_video"])
+
+            def make_ovl(frame, hook=hook, tmp=tmp, cc=cc):
                 ovl = tmp / "ovl.png"
-                make_overlay(c, hook, ovl, palette_for(frame, rng))
+                make_overlay(cc, hook, ovl, palette_for(frame, rng))
                 return ovl
-            if kind == "photo":
+            if kind == "gen":
+                reel_from_photos(rng, gen_photos, tmp, make_ovl, out / name)
+            elif kind == "photo":
                 reel_from_photos(rng, photos, tmp, make_ovl, out / name)
             else:
                 reel_from_videos(rng, videos, tmp, make_ovl, out / name)
-        body = rng.choice(c["bodies"])
-        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}\n\n{c['hashtags']}"
+        body = rng.choice(c["bodies_b2b"] if b2b else c["bodies"])
+        b2b_line = f"\n{c['b2b_line']}" if c.get("b2b_line") else ""
+        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}{b2b_line}\n\n{c['hashtags_b2b'] if b2b else c['hashtags']}"
         title = f"{hook} | Зимовий намет на ліжко".replace("<", "").replace(">", "")[:100]
-        desc = (f"{hook}\n\n{body}\n\nЗамовити: {c['site']}\nТелефон: {c['phone']}\n"
+        desc = (f"{hook}\n\n{body}\n\nЗамовити: {c['site']}\nТелефон: {c['phone']}{b2b_line}\n"
                 f"Безкоштовна доставка, оплата при отриманні.\n\n{c['hashtags']} #shorts").replace("<", "").replace(">", "")
         items.append({"id": rid, "file": name, "url": f"{a.base_url.rstrip('/')}/{name}" if a.base_url else name,
                       "kind": kind, "hook": hook, "caption": caption, "yt_title": title,
