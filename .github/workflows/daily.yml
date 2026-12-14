@@ -1,0 +1,63 @@
+name: daily-reels
+
+on:
+  schedule:
+    - cron: "0 3 * * *"   # 05:00 за Києвом (взимку), до першої публікації о 07:00
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ["gen/**", "content.json", ".github/workflows/daily.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-reels
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      N_REELS: "10"
+      # Папки з фото й відео намету на Google Диску (мають бути відкриті «за посиланням»)
+      DRIVE_FOLDERS: "1n1Y6GpN-CIlYPE1TXesNO_QTaHf9cIjS 1KjGXUdkkQ87Ly5yri1VPVPr2lpXp4_an 1gRSshyeC6k4dO6PyoA7cQ6nPu-_BXcxk"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          pip install -q gdown pillow opencv-python-headless
+
+      - name: Restore sources cache
+        uses: actions/cache@v4
+        with:
+          path: sources
+          key: sources-${{ hashFiles('.github/workflows/daily.yml') }}
+
+      - name: Download sources from Google Drive
+        run: |
+          mkdir -p sources logs
+          for f in $DRIVE_FOLDERS; do
+            if [ -d "sources/$f" ] && [ -n "$(ls -A sources/$f 2>/dev/null)" ]; then echo "cached $f"; continue; fi
+            gdown --folder "https://drive.google.com/drive/folders/$f" -O "sources/$f" --remaining-ok 2>&1 | tail -20 | tee -a logs/download.log || echo "FAILED $f" | tee -a logs/download.log
+          done
+          find sources -type f | sed 's/^/  /' | tee logs/sources.txt | tail -60
+
+      - name: Build reels
+        run: |
+          D=$(TZ=Europe/Kyiv date +%F)
+          python3 gen/make_reels.py --src sources --out out --n "$N_REELS" --date "$D" \
+            --base-url "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/media" 2>&1 | tee logs/build.log
+
+      - name: Publish to media branch
+        if: always()
+        run: |
+          mkdir -p out && cp -r logs out/ || true
+          cd out
+          git init -q -b media
+          git config user.name "reels-bot"; git config user.email "reels-bot@users.noreply.github.com"
+          git add -A && git commit -qm "reels $(TZ=Europe/Kyiv date +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" media
