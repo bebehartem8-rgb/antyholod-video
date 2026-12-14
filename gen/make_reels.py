@@ -68,7 +68,7 @@ def make_overlay(c, hook, path):
     for b in c["badges"][:2]:
         tw = d.textlength(b, font=fb) + 44
         if x + tw + 40 > W - 40:
-            break
+            x, y = 40, y + 72
         d.rounded_rectangle((x, y, x + tw + 40, y + 60), 30, fill=(0, 0, 0, 170))
         cx, cy = x + 34, y + 30
         d.line([(cx - 11, cy), (cx - 3, cy + 9), (cx + 12, cy - 9)], fill=ACCENT, width=6, joint="curve")
@@ -214,7 +214,7 @@ def main():
         caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}\n\n{c['hashtags']}"
         title = f"{hook} | Зимовий намет на ліжко".replace("<", "").replace(">", "")[:100]
         desc = (f"{hook}\n\n{body}\n\nЗамовити: {c['site']}\nТелефон: {c['phone']}\n"
-                f"Оплата при отриманні.\n\n{c['hashtags']} #shorts").replace("<", "").replace(">", "")
+                f"Безкоштовна доставка, оплата при отриманні.\n\n{c['hashtags']} #shorts").replace("<", "").replace(">", "")
         items.append({"id": rid, "file": name, "url": f"{a.base_url.rstrip('/')}/{name}" if a.base_url else name,
                       "kind": kind, "hook": hook, "caption": caption, "yt_title": title,
                       "yt_description": desc[:5000], "instagram": i % 2 == 0})
