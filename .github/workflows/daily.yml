@@ -46,6 +46,13 @@ jobs:
           done
           find sources -type f | sed 's/^/  /' | tee logs/sources.txt | tail -60
 
+      - name: Download generated photos
+        run: |
+          mkdir -p sources/generated; i=0
+          while read -r u; do [ -z "$u" ] && continue; i=$((i+1)); f="sources/generated/gen$i.png"
+            [ -s "$f" ] || curl -sfL --retry 3 -o "$f" "$u" || echo "gen FAILED $u"; done < generated_urls.txt
+          ls -la sources/generated
+
       - name: Restore music cache
         uses: actions/cache@v4
         with:
