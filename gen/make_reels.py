@@ -93,20 +93,38 @@ def draw_truck(d, x, y, col, k=1.0):
         d.ellipse((cx - 8 * k, y + 28 * k, cx + 8 * k, y + 44 * k), fill=col)
 
 
-def make_overlay(c, hook, path, pal):
+TOP_Y, TOP_H = 110, 192          # верхня плашка з текстом, що змінюється
+
+
+def make_top(c, text, path, pal):
+    """Одна верхня плашка. "TITLE" — назва товару з виділенням кольором."""
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    # хук зверху
-    f = font(56, "ExtraBold")
-    lines = wrap(d, hook.upper(), f, W - 150)[:3]
-    lh = 66
-    box_h = 60 + lh * len(lines)
-    d.rounded_rectangle((40, 110, W - 40, 110 + box_h), 36, fill=pal["hook_bg"] + (255,))
-    y = 110 + 30
-    for ln in lines:
-        d.text((W / 2, y + lh / 2), ln, font=f, fill=pal["hook_fg"], anchor="mm"); y += lh
+    d.rounded_rectangle((40, TOP_Y, W - 40, TOP_Y + TOP_H), 36, fill=pal["hook_bg"] + (255,))
+    if text == "TITLE":
+        f1 = font(62, "ExtraBold")
+        a_, b_ = c["title_main"].upper(), " " + c["title_rest"].upper()
+        wa, wb = d.textlength(a_, font=f1), d.textlength(b_, font=f1)
+        x = (W - wa - wb) / 2
+        d.text((x, TOP_Y + 62), a_, font=f1, fill=pal["ribbon_bg"], anchor="lm")
+        d.text((x + wa, TOP_Y + 62), b_, font=f1, fill=pal["hook_fg"], anchor="lm")
+        d.text((W / 2, TOP_Y + 138), c["title_sub"], font=font(42, "Bold"), fill=pal["hook_fg"], anchor="mm")
+    else:
+        f = font(56, "ExtraBold")
+        lines = wrap(d, text.upper(), f, W - 150)[:2]
+        lh = 66
+        y = TOP_Y + (TOP_H - lh * len(lines)) / 2
+        for ln in lines:
+            d.text((W / 2, y + lh / 2), ln, font=f, fill=pal["hook_fg"], anchor="mm"); y += lh
+    ov.save(path)
+
+
+def make_overlay(c, texts, tmp, pal):
+    """Статичний шаблон + список верхніх плашок, що змінюються. Повертає [base, top1, top2...]."""
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
     # велика смуга «БЕЗКОШТОВНА ДОСТАВКА»
-    ry = 110 + box_h + 24
+    ry = TOP_Y + TOP_H + 24
     d.rounded_rectangle((40, ry, W - 40, ry + 110), 30, fill=pal["ribbon_bg"] + (255,),
                         outline=(255, 255, 255, 255), width=5)
     fr = font(52, "ExtraBold")
@@ -127,15 +145,21 @@ def make_overlay(c, hook, path, pal):
         d.line([(cx - 11, cy), (cx - 3, cy + 9), (cx + 12, cy - 9)], fill=pal["accent"], width=6, joint="curve")
         d.text((x + 60, y + 30), b, font=fb, fill=WHITE, anchor="lm")
         x += tw + 56
-    # картка знизу
-    d.rounded_rectangle((40, 1500, W - 40, 1830), 40, fill=pal["card_bg"])
+    # картка знизу: назва + телефон (без дубля «оплата при отриманні»)
+    d.rounded_rectangle((40, 1560, W - 40, 1830), 40, fill=pal["card_bg"])
     ft = font(48, "Bold")
-    y = 1540
+    y = 1600
     for ln in wrap(d, c["product"], ft, W - 160)[:2]:
         d.text((80, y), ln, font=ft, fill=WHITE); y += 60
     d.text((80, y + 14), c["cta_video"], font=font(54, "ExtraBold"), fill=pal["accent"])
-    d.text((80, y + 86), c["cta_video_sub"], font=font(36, "SemiBold"), fill=WHITE)
-    ov.save(path)
+    base = tmp / "base.png"
+    ov.save(base)
+    tops = []
+    for k, t in enumerate(texts):
+        tp = tmp / f"top{k}.png"
+        make_top(c, t, tp, pal)
+        tops.append(tp)
+    return [base] + tops
 
 
 def probe_duration(p):
@@ -208,19 +232,32 @@ ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "4500
 MUSIC = []
 
 
-def finish(video_in, overlay, out, dur, rng=None):
+def finish(video_in, overlays, out, dur, rng=None):
     """Накладає шаблон, додає фонову музику (або тишу), AAC 48 кГц, faststart."""
     if MUSIC and rng is not None:
         track = rng.choice(MUSIC)
         tlen = probe_duration(track)
         off = rng.uniform(0, max(0.0, tlen - dur - 1)) if tlen > dur + 2 else 0
         audio_in = ["-ss", f"{off:.2f}", "-i", str(track)]
-        af = f"[2:a]volume=0.8,afade=t=in:d=0.5,afade=t=out:st={max(0, dur - 1.2):.2f}:d=1.2[a]"
     else:
         audio_in = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-        af = "[2:a]anull[a]"
-    run(["ffmpeg", "-y", "-i", str(video_in), "-loop", "1", "-i", str(overlay), *audio_in,
-         "-filter_complex", f"[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v];{af}",
+    ai = len(overlays) + 1
+    af = (f"[{ai}:a]volume=0.8,afade=t=in:d=0.5,afade=t=out:st={max(0, dur - 1.2):.2f}:d=1.2[a]"
+          if MUSIC and rng is not None else f"[{ai}:a]anull[a]")
+    ins = []
+    for o in overlays:
+        ins += ["-loop", "1", "-i", str(o)]
+    tops = len(overlays) - 1
+    seg = dur / max(1, tops)
+    fl = ["[0:v][1:v]overlay=0:0:shortest=1[b0]"]
+    last = "b0"
+    for k in range(tops):
+        en = f"between(t,{k*seg:.2f},{(k+1)*seg if k < tops-1 else dur+1:.2f})"
+        fl.append(f"[{last}][{k+2}:v]overlay=0:0:enable='{en}'[b{k+1}]")
+        last = f"b{k+1}"
+    fl.append(f"[{last}]format=yuv420p[v]")
+    run(["ffmpeg", "-y", "-i", str(video_in), *ins, *audio_in,
+         "-filter_complex", ";".join(fl) + f";{af}",
          "-map", "[v]", "-map", "[a]", "-t", f"{dur:.2f}", *ENC,
          "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-movflags", "+faststart", str(out)])
 
@@ -313,6 +350,7 @@ def main():
         b2b = kind == "gen"
         hook = hooks_b2b[i % len(hooks_b2b)] if b2b else hooks[i % len(hooks)]
         group = gen_photos
+        labs = []
         if b2b:
             by = {}
             for gp in gen_photos:
@@ -325,6 +363,11 @@ def main():
                 hb = c.get("hooks_by_label", {}).get(lab)
                 if hb:
                     hook = hb[(i + rng.randrange(len(hb))) % len(hb)]
+        scene = lab if (b2b and labs) else "home"
+        rot = c["rotations"].get(scene, c["rotations"]["home"])[:]
+        rng.shuffle(rot)
+        texts = ["TITLE"] + rot[:2]
+        hook = rot[0]
         rid = f"{a.date}-{i+1:02d}"
         name = f"{rid}.mp4"
         with tempfile.TemporaryDirectory() as td:
@@ -334,10 +377,8 @@ def main():
                 cc["product"] = c.get("product_b2b", c["product"])
                 cc["cta_video"] = c.get("cta_video_b2b", c["cta_video"])
 
-            def make_ovl(frame, hook=hook, tmp=tmp, cc=cc):
-                ovl = tmp / "ovl.png"
-                make_overlay(cc, hook, ovl, palette_for(frame, rng))
-                return ovl
+            def make_ovl(frame, texts=texts, tmp=tmp, cc=cc):
+                return make_overlay(cc, texts, tmp, palette_for(frame, rng))
             if kind == "gen":
                 reel_from_photos(rng, group, tmp, make_ovl, out / name)
             elif kind == "photo":
