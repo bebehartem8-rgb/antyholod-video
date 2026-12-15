@@ -337,37 +337,24 @@ def main():
     rng.shuffle(hooks)
 
     items = []
-    n_gen = round(a.n * 0.3) if len(gen_photos) >= 3 else 0
-    n_photo = round(a.n * 0.2) if photos else 0
-    n_video = a.n - n_gen - n_photo if videos else 0
-    if not videos:
-        n_photo = a.n - n_gen
-    kinds = ["gen"] * n_gen + ["photo"] * n_photo + ["video"] * n_video
-    rng.shuffle(kinds)
-    hooks_b2b = c.get("hooks_b2b", [])[:]
-    rng.shuffle(hooks_b2b)
-    for i, kind in enumerate(kinds):
-        b2b = kind == "gen"
-        hook = hooks_b2b[i % len(hooks_b2b)] if b2b else hooks[i % len(hooks)]
-        group = gen_photos
-        labs = []
-        if b2b:
-            by = {}
-            for gp in gen_photos:
-                lab = gp.stem.split("__")[-1] if "__" in gp.stem else "N"
-                by.setdefault(lab, []).append(gp)
-            labs = [l for l in ("H", "S", "P") if len(by.get(l, [])) >= 3]
-            if labs:
-                lab = labs[i % len(labs)]
-                group = by[lab] + [g for g in by.get("N", []) if lab in ("H", "S")][:0]
-                hb = c.get("hooks_by_label", {}).get(lab)
-                if hb:
-                    hook = hb[(i + rng.randrange(len(hb))) % len(hb)]
-        scene = lab if (b2b and labs) else "home"
-        rot = c["rotations"].get(scene, c["rotations"]["home"])[:]
+    # Тільки згенеровані схвалені фото, згруповані за сценою (мітка в імені файлу)
+    by = {}
+    for gp in gen_photos:
+        lab = gp.stem.split("__")[-1] if "__" in gp.stem else "N"
+        by.setdefault(lab, []).append(gp)
+    scenes = [l for l in c["scene_order"] if len(by.get(l, [])) >= 3]
+    if not scenes:
+        raise SystemExit("Замало згенерованих фото для роликів")
+    rng.shuffle(scenes)
+    for i in range(a.n):
+        lab = scenes[i % len(scenes)]
+        group = by[lab]
+        b2b = lab != "D"
+        rot = c["rotations"].get(lab, c["rotations"]["D"])[:]
         rng.shuffle(rot)
         texts = ["TITLE"] + rot[:2]
         hook = rot[0]
+        kind = lab
         rid = f"{a.date}-{i+1:02d}"
         name = f"{rid}.mp4"
         with tempfile.TemporaryDirectory() as td:
@@ -379,15 +366,10 @@ def main():
 
             def make_ovl(frame, texts=texts, tmp=tmp, cc=cc):
                 return make_overlay(cc, texts, tmp, palette_for(frame, rng))
-            if kind == "gen":
-                reel_from_photos(rng, group, tmp, make_ovl, out / name)
-            elif kind == "photo":
-                reel_from_photos(rng, photos, tmp, make_ovl, out / name)
-            else:
-                reel_from_videos(rng, videos, tmp, make_ovl, out / name)
-        body = rng.choice(c["bodies_b2b"] if b2b else c["bodies"])
+            reel_from_photos(rng, group, tmp, make_ovl, out / name)
+        body = rng.choice(c["bodies_by_scene"].get(lab) or (c["bodies_b2b"] if b2b else c["bodies"]))
         b2b_line = f"\n{c['b2b_line']}" if c.get("b2b_line") else ""
-        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}{b2b_line}\n\n{c['hashtags_b2b'] if b2b else c['hashtags']}"
+        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}{b2b_line}\n\n{c['hashtags_by_scene'].get(lab, c['hashtags'])}"
         title = f"{hook} | Зимовий намет на ліжко".replace("<", "").replace(">", "")[:100]
         desc = (f"{hook}\n\n{body}\n\nЗамовити: {c['site']}\nТелефон: {c['phone']}{b2b_line}\n"
                 f"Безкоштовна доставка, оплата при отриманні.\n\n{c['hashtags']} #shorts").replace("<", "").replace(">", "")

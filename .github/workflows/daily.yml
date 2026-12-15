@@ -21,34 +21,17 @@ jobs:
     timeout-minutes: 60
     env:
       N_REELS: "10"
-      # Папки з фото й відео намету на Google Диску (мають бути відкриті «за посиланням»)
-      DRIVE_FOLDERS: "1n1Y6GpN-CIlYPE1TXesNO_QTaHf9cIjS 1KjGXUdkkQ87Ly5yri1VPVPr2lpXp4_an 1gRSshyeC6k4dO6PyoA7cQ6nPu-_BXcxk"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install tools
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          pip install -q gdown pillow opencv-python-headless
-
-      - name: Restore sources cache
-        uses: actions/cache@v4
-        with:
-          path: sources
-          key: sources-${{ hashFiles('.github/workflows/daily.yml') }}
-
-      - name: Download sources from Google Drive
-        run: |
-          mkdir -p sources logs
-          for f in $DRIVE_FOLDERS; do
-            if [ -d "sources/$f" ] && [ -n "$(ls -A sources/$f 2>/dev/null)" ]; then echo "cached $f"; continue; fi
-            gdown --folder "https://drive.google.com/drive/folders/$f" -O "sources/$f" 2>&1 | tail -20 | tee -a logs/download.log || echo "FAILED $f" | tee -a logs/download.log
-          done
-          find sources -type f | sed 's/^/  /' | tee logs/sources.txt | tail -60
+          pip install -q pillow opencv-python-headless
 
       - name: Download generated photos
         run: |
-          rm -rf sources/generated; mkdir -p sources/generated; i=0
+          rm -rf sources/generated; mkdir -p sources/generated logs; i=0
           while read -r u lab; do [ -z "$u" ] && continue; i=$((i+1)); f="sources/generated/gen${i}__${lab:-N}.png"
             curl -sfL --retry 3 -o "$f" "$u" || echo "gen FAILED $u"; done < generated_urls.txt
           ls sources/generated | head -50
@@ -75,7 +58,7 @@ jobs:
       - name: Publish to media branch
         if: always()
         run: |
-          mkdir -p out && cp -r logs out/ || true
+          mkdir -p out logs && cp -r logs out/ || true
           cd out
           git init -q -b media
           git config user.name "reels-bot"; git config user.email "reels-bot@users.noreply.github.com"
