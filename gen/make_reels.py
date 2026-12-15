@@ -368,11 +368,12 @@ def main():
                 return make_overlay(cc, texts, tmp, palette_for(frame, rng))
             reel_from_photos(rng, group, tmp, make_ovl, out / name)
         body = rng.choice(c["bodies_by_scene"].get(lab) or (c["bodies_b2b"] if b2b else c["bodies"]))
-        b2b_line = f"\n{c['b2b_line']}" if c.get("b2b_line") else ""
-        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n📞 {c['phone']}{b2b_line}\n\n{c['hashtags_by_scene'].get(lab, c['hashtags'])}"
-        title = f"{hook} | Зимовий намет на ліжко".replace("<", "").replace(">", "")[:100]
-        desc = (f"{hook}\n\n{body}\n\nЗамовити: {c['site']}\nТелефон: {c['phone']}{b2b_line}\n"
-                f"Безкоштовна доставка, оплата при отриманні.\n\n{c['hashtags']} #shorts").replace("<", "").replace(">", "")
+        tags = c["hashtags_by_scene"].get(lab, c["hashtags"])
+        b2b_txt = c.get("b2b_line", "")
+        caption = f"{hook}\n\n{body}\n\n{c['cta_caption']}\n\n{b2b_txt}\n📞 {c['phone']}\n\n{tags}"
+        title = f"{hook} | Утеплений намет для сну".replace("<", "").replace(">", "")[:100]
+        desc = (f"{hook}\n\n{body}\n\n{b2b_txt}\nБезкоштовна доставка, оплата при отриманні.\n"
+                f"Консультація та замовлення: {c['phone_full']}\n\n{tags}").replace("<", "").replace(">", "")
         items.append({"id": rid, "file": name, "url": f"{a.base_url.rstrip('/')}/{name}" if a.base_url else name,
                       "kind": kind, "hook": hook, "caption": caption, "yt_title": title,
                       "yt_description": desc[:5000], "instagram": i % 2 == 0})
