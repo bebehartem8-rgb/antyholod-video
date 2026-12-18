@@ -177,6 +177,27 @@ LABELS = {
     "P": ("ПРИХИСТОК", "SHELTER FOR DISPLACED", (0, 110, 130), "arrow"),
 }
 
+# Журнал показів фото між запусками: {ключ фото: [дата останнього показу, кількість показів]}
+USED = {}
+SEQ = [0]
+
+
+def photo_key(p):
+    return Path(p).stem.split("__")[0]
+
+
+def pick_photos(rng, photos, n, date):
+    """Бере фото, які найдовше не показувались (нові — першими), і одразу позначає їх."""
+    pool = photos[:]
+    rng.shuffle(pool)
+    pool.sort(key=lambda p: (USED.get(photo_key(p), ["", 0])[0], USED.get(photo_key(p), ["", 0])[1]))
+    chosen = pool[:min(n, len(pool))]
+    for p in chosen:
+        k = photo_key(p)
+        SEQ[0] += 1
+        USED[k] = [f"{date}#{SEQ[0]:05d}", USED.get(k, ["", 0])[1] + 1]
+    return chosen
+
 
 def draw_label(path, code):
     """Табличка-пам'ятка українською та англійською на фото (лікарня / укриття)."""
@@ -283,9 +304,9 @@ def reel_from_videos(rng, videos, tmp, make_ovl, out, segs=4, seg_len=2.6):
     finish(joined, make_ovl(frame), out, segs * seg_len, rng)
 
 
-def reel_from_photos(rng, photos, tmp, make_ovl, out, n=4, slide=3.0, fade=0.5):
+def reel_from_photos(rng, photos, tmp, make_ovl, out, n=4, slide=3.0, fade=0.5, date=""):
     stills = []
-    for i, p in enumerate(rng.sample(photos, min(n, len(photos)))):
+    for i, p in enumerate(pick_photos(rng, photos, n, date)):
         s = tmp / f"s{i}.jpg"
         if still_from_photo(p, s):
             stills.append(s)
@@ -317,7 +338,14 @@ def main():
     ap.add_argument("--base-url", default="")
     ap.add_argument("--photo-share", type=float, default=0.3)
     ap.add_argument("--music", default="")
+    ap.add_argument("--used", default="", help="used.json з попереднього запуску (ротація фото без повторів)")
     a = ap.parse_args()
+    if a.used and Path(a.used).is_file():
+        try:
+            USED.update(json.loads(Path(a.used).read_text(encoding="utf-8")))
+        except Exception as e:
+            print("used.json не прочитано:", e, flush=True)
+    print("photos already shown:", len(USED), flush=True)
 
     c = json.loads((ROOT / "content.json").read_text(encoding="utf-8"))
     src, out = Path(a.src), Path(a.out)
@@ -366,7 +394,7 @@ def main():
 
             def make_ovl(frame, texts=texts, tmp=tmp, cc=cc):
                 return make_overlay(cc, texts, tmp, palette_for(frame, rng))
-            reel_from_photos(rng, group, tmp, make_ovl, out / name)
+            reel_from_photos(rng, group, tmp, make_ovl, out / name, date=a.date)
         body = rng.choice(c["bodies_by_scene"].get(lab) or (c["bodies_b2b"] if b2b else c["bodies"]))
         tags = c["hashtags_by_scene"].get(lab, c["hashtags"])
         b2b_txt = c.get("b2b_line", "")
@@ -380,6 +408,7 @@ def main():
         print("made", name, kind, hook, flush=True)
     (out / "queue.json").write_text(json.dumps({"date": a.date, "items": items}, ensure_ascii=False, indent=1),
                                     encoding="utf-8")
+    (out / "used.json").write_text(json.dumps(USED, ensure_ascii=False, indent=0), encoding="utf-8")
 
 
 if __name__ == "__main__":
