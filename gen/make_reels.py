@@ -348,6 +348,12 @@ def main():
     print("photos already shown:", len(USED), flush=True)
 
     c = json.loads((ROOT / "content.json").read_text(encoding="utf-8"))
+    # Перевірка на гуманність: жодного образливого слова в текстах роликів і підписів
+    banned = [w.lower() for w in c.get("banned_words", [])]
+    blob = json.dumps({k: v for k, v in c.items() if k != "banned_words"}, ensure_ascii=False).lower()
+    bad = [w for w in banned if w in blob]
+    if bad:
+        raise SystemExit(f"Заборонені слова в content.json: {bad}")
     src, out = Path(a.src), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     files = [p for p in src.rglob("*") if p.is_file()]
